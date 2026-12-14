@@ -89,6 +89,32 @@ const VendorPaymentManagement = () => {
   const [selectedMonths, setSelectedMonths] = useState([]);
   const [selectedMonthsYear, setSelectedMonthsYear] = useState(dayjs().year());
   const [customPaymentAmount, setCustomPaymentAmount] = useState('');
+  const getMonthPaymentAllocation = (amount, monthIndexes) => {
+    let remainingCents = Math.round((Number(amount) || 0) * 100);
+    const selectedMonthIndexes = new Set(monthIndexes);
+    const currentMonth = new Date().getMonth();
+
+    return (selectedVendorForMonthPayment?.monthly_balances || []).map((monthData, monthIndex) => {
+      if (!selectedMonthIndexes.has(monthIndex) || monthIndex > currentMonth) {
+        return 0;
+      }
+
+      const balanceCents = Math.round(Math.max(0, Number(monthData.balance) || 0) * 100);
+      const allocatedCents = Math.min(remainingCents, balanceCents);
+      remainingCents -= allocatedCents;
+      return allocatedCents / 100;
+    });
+  };
+  const selectedMonthsAllocationPreview = getMonthPaymentAllocation(
+    customPaymentAmount,
+    selectedMonths
+  );
+  const availableMonthsTotalBalance = (selectedVendorForMonthPayment?.monthly_balances || [])
+    .reduce((total, monthData, monthIndex) => (
+      monthIndex <= new Date().getMonth()
+        ? total + Math.max(0, Number(monthData.balance) || 0)
+        : total
+    ), 0);
   const selectedMonthsTotalBalance = selectedMonths.reduce((sum, monthIndex) => (
     sum + (Number(selectedVendorForMonthPayment?.monthly_balances?.[monthIndex]?.balance) || 0)
   ), 0);
@@ -421,6 +447,28 @@ const VendorPaymentManagement = () => {
 
       return newSelection;
     });
+  };
+
+  const handleCustomPaymentAmountChange = (value) => {
+    setCustomPaymentAmount(value);
+
+    const amount = Number(value);
+    if (!value.trim() || !Number.isFinite(amount) || amount <= 0) {
+      return;
+    }
+
+    const monthIndexes = (selectedVendorForMonthPayment?.monthly_balances || [])
+      .map((monthData, monthIndex) => (
+        monthIndex <= new Date().getMonth() && Number(monthData.balance) > 0
+          ? monthIndex
+          : null
+      ))
+      .filter(monthIndex => monthIndex !== null);
+    const allocation = getMonthPaymentAllocation(amount, monthIndexes);
+    setSelectedMonths(allocation.reduce((months, allocatedAmount, monthIndex) => {
+      if (allocatedAmount > 0) months.push(monthIndex);
+      return months;
+    }, []));
   };
 
   const handlePaySelectedMonthsBalance = async () => {
@@ -3135,11 +3183,11 @@ const VendorPaymentManagement = () => {
               <Input
                 type="number"
                 min={0.01}
-                max={selectedMonthsTotalBalance || undefined}
+                max={availableMonthsTotalBalance || undefined}
                 step="0.01"
                 placeholder="Leave blank to pay the full selected balance"
                 value={customPaymentAmount}
-                onChange={(e) => setCustomPaymentAmount(e.target.value)}
+                onChange={(e) => handleCustomPaymentAmountChange(e.target.value)}
                 prefix="₱"
                 style={{ width: '100%' }}
               />
@@ -3147,7 +3195,7 @@ const VendorPaymentManagement = () => {
                 Leave blank to pay the full outstanding balance for the selected month(s).
               </Text>
               <Text type="secondary" style={{ fontSize: '12px', display: 'block' }}>
-                Partial payments apply to the earliest selected month(s) first.
+                Enter an amount to automatically select the earliest outstanding month(s). You can also adjust the selection manually.
               </Text>
             </div>
             
@@ -3162,6 +3210,7 @@ const VendorPaymentManagement = () => {
                   || (selectedMonthsYear === currentYear && index > currentMonth);
                 const hasBalance = monthData.balance > 0;
                 const isSelected = selectedMonths.includes(index);
+                const allocatedAmount = selectedMonthsAllocationPreview[index] || 0;
                 
                 return (
                   <div
@@ -3211,6 +3260,12 @@ const VendorPaymentManagement = () => {
                         {fmtMoney(monthData.balance)}
                       </Text>
                     </div>
+
+                    {allocatedAmount > 0 && (
+                      <div style={{ fontSize: '12px', marginBottom: '4px' }}>
+                        This payment: <Text strong style={{ color: '#1890ff' }}>{fmtMoney(allocatedAmount)}</Text>
+                      </div>
+                    )}
                     
                     {!hasBalance && (
                       <div style={{ fontSize: '11px', color: '#999', fontStyle: 'italic' }}>
