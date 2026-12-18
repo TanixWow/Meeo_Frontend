@@ -384,6 +384,51 @@
   font-variant-numeric: tabular-nums;
 }
 
+.vendor-payment-report-row-actions .ant-btn {
+  width: 30px;
+  height: 30px;
+  color: #60737d;
+}
+
+.vendor-payment-report-row-actions .ant-btn-dangerous {
+  color: #cf1322;
+}
+
+.vendor-payment-report-edit-payment {
+  margin-bottom: 14px;
+  padding: 13px;
+  border: 1px solid #e4eaec;
+  border-radius: 5px;
+}
+
+.vendor-payment-report-edit-payment:last-child {
+  margin-bottom: 0;
+}
+
+.vendor-payment-report-edit-payment-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  color: #294354;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.vendor-payment-report-edit-payment-heading > span {
+  color: #167c74;
+}
+
+.vendor-payment-report-edit-payment-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vendor-payment-report-edit-payment-fields .ant-form-item {
+  margin-bottom: 0;
+}
+
 .vendor-payment-report-unpaid-tag {
   color: #78868e;
   background: #f3f5f5;
@@ -475,5 +520,9 @@
   .vendor-payment-report-status-filter .ant-radio-button-wrapper {
     padding-inline: 7px;
     text-align: center;
+  }
+
+  .vendor-payment-report-edit-payment-fields {
+    grid-template-columns: 1fr;
   }
 }

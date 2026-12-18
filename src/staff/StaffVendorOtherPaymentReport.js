@@ -3,20 +3,29 @@ import dayjs from "dayjs";
 import {
   Alert,
   Button,
+  DatePicker,
   Empty,
+  Form,
   Input,
+  InputNumber,
+  Modal,
+  Popconfirm,
   Progress,
   Radio,
   Select,
+  Space,
   Spin,
   Table,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from "antd";
 import {
   CheckCircleOutlined,
   ClockCircleOutlined,
+  DeleteOutlined,
+  EditOutlined,
   FileTextOutlined,
   ReloadOutlined,
   SafetyCertificateOutlined,
@@ -65,6 +74,11 @@ const StaffVendorOtherPaymentReport = () => {
   const [searchText, setSearchText] = useState("");
   const [paymentType, setPaymentType] = useState("all");
   const [paymentStatus, setPaymentStatus] = useState("all");
+  const [editingVendor, setEditingVendor] = useState(null);
+  const [editingPayments, setEditingPayments] = useState([]);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [paymentForm] = Form.useForm();
 
   const fetchReport = useCallback(async () => {
     setLoading(true);
@@ -82,6 +96,72 @@ const StaffVendorOtherPaymentReport = () => {
   useEffect(() => {
     fetchReport();
   }, [fetchReport]);
+
+  const getVendorPayments = (vendor) => paymentTypes.flatMap((type) => {
+    const payment = vendor.payments?.[type.value];
+    return payment ? [{ ...payment, payment_type: type.value, payment_label: type.label }] : [];
+  });
+
+  const openEditPayments = (vendor, payments) => {
+    setEditingVendor(vendor);
+    setEditingPayments(payments);
+    paymentForm.resetFields();
+    paymentForm.setFieldsValue({
+      payments: payments.map((payment) => ({
+        amount: Number(payment.amount),
+        or_number: payment.or_number || "",
+        payment_date: dayjs(payment.payment_date),
+      })),
+    });
+    setPaymentModalOpen(true);
+  };
+
+  const handleSavePayment = async (values) => {
+    setSavingPayment(true);
+    try {
+      await api.put(
+        `/vendor-other-payments/staff/vendor-payments/vendors/${editingVendor.id}/${year}`,
+        {
+          payments: editingPayments.map((payment, index) => ({
+            id: payment.id,
+            amount: Number(values.payments[index].amount),
+            or_number: values.payments[index].or_number,
+            payment_date: values.payments[index].payment_date.format("YYYY-MM-DD"),
+          })),
+        },
+      );
+      message.success("Vendor payments updated successfully.");
+      setPaymentModalOpen(false);
+      await fetchReport();
+    } catch (requestError) {
+      message.error(requestError.response?.data?.message || "Unable to update these payments.");
+    } finally {
+      setSavingPayment(false);
+    }
+  };
+
+  const handleDeletePayments = async (vendor, payments) => {
+    setSavingPayment(true);
+    try {
+      await api.delete(
+        `/vendor-other-payments/staff/vendor-payments/vendors/${vendor.id}/${year}`,
+        { data: { payment_ids: payments.map((payment) => payment.id) } },
+      );
+      message.success("Vendor payments deleted successfully.");
+      await fetchReport();
+    } catch (requestError) {
+      message.error(requestError.response?.data?.message || "Unable to delete these payments.");
+    } finally {
+      setSavingPayment(false);
+    }
+  };
+
+  const getPaymentFormLabel = (payment) => (
+    <span className="vendor-payment-report-edit-payment-heading">
+      <span aria-hidden="true">{paymentTypePresentation[payment.payment_type].icon}</span>
+      {payment.payment_label}
+    </span>
+  );
 
   const vendors = report?.vendors || [];
   const totalVendors = report?.summary?.vendor_count || 0;
@@ -152,6 +232,51 @@ const StaffVendorOtherPaymentReport = () => {
         );
       },
     })),
+    {
+      title: "ACTIONS",
+      key: "actions",
+      fixed: "right",
+      width: 125,
+      render: (_, vendor) => {
+        const payments = getVendorPayments(vendor);
+        if (!payments.length) {
+          return <Text type="secondary">—</Text>;
+        }
+
+        return (
+          <Space size={2} className="vendor-payment-report-row-actions">
+            <Tooltip title={`Edit all ${payments.length} paid fees`}>
+              <Button
+                type="text"
+                icon={<EditOutlined />}
+                aria-label={`Edit all payments for ${vendor.name || "vendor"}`}
+                onClick={() => openEditPayments(vendor, payments)}
+                disabled={savingPayment}
+              />
+            </Tooltip>
+            <Tooltip title={`Delete all ${payments.length} paid fees`}>
+              <Popconfirm
+                title={`Delete all ${payments.length} paid fees for ${vendor.name || "this vendor"}?`}
+                description={`This will permanently delete the displayed ${year} payments.`}
+                okText="Delete all"
+                cancelText="Cancel"
+                okButtonProps={{ danger: true, loading: savingPayment }}
+                placement="topRight"
+                onConfirm={() => handleDeletePayments(vendor, payments)}
+              >
+                <Button
+                  type="text"
+                  danger
+                  icon={<DeleteOutlined />}
+                  aria-label={`Delete all payments for ${vendor.name || "vendor"}`}
+                  disabled={savingPayment}
+                />
+              </Popconfirm>
+            </Tooltip>
+          </Space>
+        );
+      },
+    },
   ];
 
   return (
@@ -302,11 +427,61 @@ const StaffVendorOtherPaymentReport = () => {
             columns={columns}
             dataSource={filteredVendors}
             pagination={{ pageSize: 12, showSizeChanger: false, hideOnSinglePage: true }}
-            scroll={{ x: 1020 }}
+            scroll={{ x: 1145 }}
             locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No vendors match these filters." /> }}
           />
         </section>
       </Spin>
+
+      <Modal
+        title={`Edit payments for ${editingVendor?.name || "vendor"}`}
+        open={paymentModalOpen}
+        onCancel={() => setPaymentModalOpen(false)}
+        onOk={() => paymentForm.submit()}
+        okText={`Save ${editingPayments.length} payments`}
+        cancelText="Cancel"
+        confirmLoading={savingPayment}
+        width={680}
+        destroyOnClose
+      >
+        <Form form={paymentForm} layout="vertical" onFinish={handleSavePayment}>
+          {editingPayments.map((payment, index) => (
+            <section className="vendor-payment-report-edit-payment" key={payment.id}>
+              {getPaymentFormLabel(payment)}
+              <div className="vendor-payment-report-edit-payment-fields">
+                <Form.Item
+                  label="Amount"
+                  name={["payments", index, "amount"]}
+                  rules={[{ required: true, message: "Enter the payment amount." }]}
+                >
+                  <InputNumber min={0.01} max={9999999999.99} precision={2} style={{ width: "100%" }} />
+                </Form.Item>
+                <Form.Item
+                  label="OR number"
+                  name={["payments", index, "or_number"]}
+                  rules={[
+                    { required: true, whitespace: true, message: "Enter the OR number." },
+                    { max: 100, message: "OR number must be 100 characters or fewer." },
+                  ]}
+                >
+                  <Input maxLength={100} />
+                </Form.Item>
+                <Form.Item
+                  label="Payment date"
+                  name={["payments", index, "payment_date"]}
+                  rules={[{ required: true, message: "Select the payment date." }]}
+                >
+                  <DatePicker
+                    format="MMM D, YYYY"
+                    disabledDate={(date) => date && date.isAfter(dayjs().endOf("day"))}
+                    style={{ width: "100%" }}
+                  />
+                </Form.Item>
+              </div>
+            </section>
+          ))}
+        </Form>
+      </Modal>
     </div>
   );
 };
