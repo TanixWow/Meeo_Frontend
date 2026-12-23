@@ -687,6 +687,88 @@
   font-size: 12px;
 }
 
+.vendor-payment-total-cell,
+.payment-collection-summary {
+  display: grid;
+  gap: 4px;
+}
+
+.vendor-payment-total-cell > .ant-typography:last-child {
+  font-size: 10px;
+}
+
+.payment-collection-summary > .ant-typography:first-child {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-collection-breakdown {
+  display: grid;
+  gap: 2px;
+}
+
+.payment-collection-breakdown .ant-typography,
+.payment-collection-count {
+  font-size: 10px;
+}
+
+.payment-edit-record {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.payment-edit-context,
+.payment-edit-amount-preview {
+  display: grid;
+  grid-template-columns: 1.4fr 0.7fr 1fr;
+  gap: 10px;
+}
+
+.payment-edit-context > div,
+.payment-edit-amount-preview > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 11px 12px;
+  border: 1px solid #e1e9e7;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.payment-edit-context .ant-typography-secondary,
+.payment-edit-amount-preview .ant-typography-secondary {
+  font-size: 10px;
+}
+
+.payment-edit-context .ant-tag {
+  width: fit-content;
+  margin: 0;
+}
+
+.payment-edit-amount-preview {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.payment-edit-amount-preview > div {
+  background: #f8faf9;
+}
+
+.payment-edit-amount-preview .ant-typography-strong {
+  color: #344b55;
+  font-variant-numeric: tabular-nums;
+}
+
+.payment-edit-amount-preview .payment-edit-preview-total {
+  border-color: #b7d9d1;
+  background: #f0f8f5;
+}
+
+.payment-edit-preview-total .ant-typography-strong {
+  color: #167d77;
+  font-size: 15px;
+}
+
 .payment-delete-content {
   display: grid;
   gap: 14px;
@@ -760,6 +842,10 @@
   .payment-period-month,
   .payment-period-year {
     width: 100%;
+  }
+
+  .payment-edit-context {
+    grid-template-columns: 1fr;
   }
 }
 

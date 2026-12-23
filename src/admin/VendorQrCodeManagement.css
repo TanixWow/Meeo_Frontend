@@ -183,6 +183,29 @@
   border-radius: 12px;
 }
 
+.vendor-qr-mode-switch {
+  display: inline-flex;
+  gap: 6px;
+  margin-bottom: 18px;
+  padding: 5px;
+  border: 1px solid #e5eaf0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.vendor-qr-mode-switch .ant-btn {
+  min-height: 38px;
+  border: 0;
+  border-radius: 8px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.vendor-qr-mode-switch .ant-btn-default {
+  background: transparent;
+  color: #64748b;
+}
+
 .vendor-qr-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.7fr) minmax(300px, 0.8fr);
@@ -268,6 +291,21 @@
   margin: 16px 0;
 }
 
+.vendor-qr-section-info {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #dbeafe;
+  border-radius: 12px;
+  background: #f8fbff;
+}
+
+.vendor-qr-section-info .ant-typography-secondary {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 .vendor-qr-stall-item {
   display: flex;
   align-items: center;
@@ -339,6 +377,17 @@
   .vendor-qr-heading-actions {
     width: 100%;
     justify-content: flex-start;
+  }
+
+  .vendor-qr-mode-switch {
+    display: flex;
+    width: 100%;
+  }
+
+  .vendor-qr-mode-switch .ant-btn {
+    flex: 1;
+    padding-inline: 8px;
+    font-size: 11px;
   }
 }
 

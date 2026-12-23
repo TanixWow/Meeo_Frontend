@@ -2378,41 +2378,58 @@
   font-variant-numeric: tabular-nums;
 }
 
-.deposit-source-details {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.deposit-source-details > div,
+.deposit-source-month-card,
 .deposit-payment-summary > div {
-  display: grid;
-  gap: 5px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid #e7edeb;
-  border-radius: 7px;
+  border-radius: 9px;
   background: #f9fbfa;
 }
 
-.deposit-source-details .ant-typography-secondary,
+.deposit-source-month-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.deposit-payment-summary > div {
+  display: grid;
+  gap: 5px;
+}
+
+.deposit-source-month-name {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.deposit-source-month-name .anticon {
+  color: #147c71;
+}
+
+.deposit-source-month-available {
+  display: grid;
+  gap: 4px;
+  text-align: right;
+}
+
+.deposit-source-month-available .ant-typography-secondary,
 .deposit-payment-summary .ant-typography-secondary {
   font-size: 11px;
 }
 
-.deposit-source-details .ant-typography-strong,
+.deposit-source-month-name .ant-typography-strong,
 .deposit-payment-summary .ant-typography-strong {
   color: #354c55;
   font-variant-numeric: tabular-nums;
 }
 
-.deposit-source-details > .deposit-source-available {
-  border-color: #d4e9e1;
-  background: #f2f8f5;
-}
-
-.deposit-source-available .ant-typography-strong {
+.deposit-source-month-available .ant-typography-strong {
   color: #11766b;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .deposit-source-selection {
@@ -3247,9 +3264,21 @@
     padding: 13px;
   }
 
-  .deposit-source-details,
   .deposit-payment-summary {
     grid-template-columns: 1fr;
+  }
+
+  .deposit-source-month-card {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .deposit-source-month-available {
+    text-align: left;
+  }
+
+  .deposit-source-month-available {
+    text-align: left;
   }
 
   .deposit-payment-meta {
@@ -3262,5 +3291,175 @@
 
   .deposit-stall-item .ant-tag {
     display: none;
+  }
+}
+
+.deposit-report-date {
+  display: grid;
+  gap: 4px;
+}
+
+.deposit-report-detail-list {
+  display: grid;
+  max-height: 190px;
+  gap: 7px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.deposit-report-period {
+  overflow: hidden;
+  border: 1px solid #e3ebe9;
+  border-radius: 7px;
+  background: #ffffff;
+}
+
+.deposit-report-period-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid #e8efed;
+  background: #f6faf9;
+}
+
+.deposit-report-period-heading .ant-tag {
+  flex: 0 0 auto;
+  margin-inline-end: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.deposit-report-line-list {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+}
+
+.deposit-report-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.deposit-report-line > .ant-typography:first-child {
+  min-width: 0;
+}
+
+.deposit-report-line > .ant-typography:last-child {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.deposit-report-total {
+  margin-inline-end: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+.deposit-report-summary-cell {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.deposit-consumption-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+  padding: 16px 18px;
+  border: 1px solid #dce9e5;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #f3faf7 0%, #f8fbff 100%);
+}
+
+.deposit-consumption-detail-header .ant-typography {
+  display: block;
+}
+
+.deposit-consumption-detail-header .ant-typography-secondary {
+  font-size: 12px;
+}
+
+.deposit-consumption-detail-header h4.ant-typography {
+  margin: 3px 0 0;
+  color: #263f49;
+}
+
+.deposit-consumption-detail-total {
+  display: grid;
+  flex: 0 0 auto;
+  gap: 3px;
+  text-align: right;
+}
+
+.deposit-consumption-detail-total .ant-typography-strong {
+  color: #11766b;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.deposit-consumption-detail-meta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.deposit-consumption-detail-meta > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #e6edeb;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.deposit-consumption-detail-meta .ant-typography-secondary {
+  font-size: 11px;
+}
+
+.deposit-consumption-detail-card {
+  height: 100%;
+  border-color: #e3ebe9;
+  border-radius: 9px;
+}
+
+.deposit-consumption-detail-card .ant-card-head {
+  min-height: 44px;
+  background: #f7faf9;
+}
+
+.deposit-consumption-detail-card .ant-card-head-title {
+  color: #304952;
+  font-size: 13px;
+}
+
+.deposit-consumption-detail-list {
+  display: grid;
+  max-height: 390px;
+  gap: 8px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+@media (max-width: 767px) {
+  .deposit-consumption-detail-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .deposit-consumption-detail-total {
+    text-align: left;
+  }
+
+  .deposit-consumption-detail-meta {
+    grid-template-columns: 1fr;
   }
 }

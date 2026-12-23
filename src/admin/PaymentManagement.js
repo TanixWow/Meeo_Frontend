@@ -49,6 +49,7 @@ const PaymentManagement = () => {
   const [initialLoading, setInitialLoading] = useState(true);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [modalLoading, setModalLoading] = useState(false);
+  const [savingPayment, setSavingPayment] = useState(false);
   const [editModalVisible, setEditModalVisible] = useState(false);
   const [viewPaymentsModalVisible, setViewPaymentsModalVisible] = useState(false);
   const [detailedPaymentsModalVisible, setDetailedPaymentsModalVisible] = useState(false);
@@ -61,6 +62,8 @@ const PaymentManagement = () => {
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [searchText, setSearchText] = useState("");
   const [form] = Form.useForm();
+  const watchedRentAmount = Form.useWatch("amount", form);
+  const watchedElectricityAmount = Form.useWatch("electricity_amount", form);
 
   const primaryColor = "#2563eb";
   const successColor = "#16a34a";
@@ -68,6 +71,12 @@ const PaymentManagement = () => {
   const dangerColor = "#dc2626";
   const textPrimary = "#0f172a";
   const textSecondary = "#64748b";
+  const formatPaymentCurrency = (amount) => (
+    `₱${(Number(amount) || 0).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`
+  );
 
   useEffect(() => {
     fetchVendors();
@@ -116,6 +125,7 @@ const PaymentManagement = () => {
           groupedPayments[dateKey] = {
             payment_date: payment.payment_date,
             total_amount: 0,
+            total_electricity_amount: 0,
             payment_ids: [],
             stall_numbers: new Set(),
             payment_type: payment.payment_type,
@@ -128,6 +138,7 @@ const PaymentManagement = () => {
         }
         
         groupedPayments[dateKey].total_amount += parseFloat(payment.amount || 0);
+        groupedPayments[dateKey].total_electricity_amount += parseFloat(payment.electricity_amount || 0);
         groupedPayments[dateKey].payment_ids.push(payment.id);
         groupedPayments[dateKey].or_numbers.push(payment.or_number);
         groupedPayments[dateKey].missed_days += payment.missed_days || 0;
@@ -182,6 +193,8 @@ const PaymentManagement = () => {
     setEditingPayment(payment);
     form.setFieldsValue({
       ...payment,
+      amount: Number(payment.amount) || 0,
+      electricity_amount: Number(payment.electricity_amount) || 0,
       payment_date: payment.payment_date ? dayjs(payment.payment_date) : null,
     });
     setEditModalVisible(true);
@@ -198,8 +211,15 @@ const PaymentManagement = () => {
         updatedData.or_number = String(values.or_number || '');
       }
       
-      if (values.amount !== undefined && values.amount !== editingPayment.amount) {
-        updatedData.amount = parseFloat(values.amount || 0);
+      if (values.amount !== undefined && Number(values.amount || 0) !== Number(editingPayment.amount || 0)) {
+        updatedData.amount = Number(values.amount || 0);
+      }
+
+      if (
+        values.electricity_amount !== undefined
+        && Number(values.electricity_amount || 0) !== Number(editingPayment.electricity_amount || 0)
+      ) {
+        updatedData.electricity_amount = Number(values.electricity_amount || 0);
       }
       
       if (values.payment_type !== undefined && values.payment_type !== editingPayment.payment_type) {
@@ -230,7 +250,8 @@ const PaymentManagement = () => {
         return;
       }
 
-      const response = await api.put(`/payments/${editingPayment.id}`, updatedData);
+      setSavingPayment(true);
+      await api.put(`/payments/${editingPayment.id}`, updatedData);
       message.success("Payment updated successfully");
       setEditModalVisible(false);
       setEditingPayment(null);
@@ -284,9 +305,12 @@ const PaymentManagement = () => {
         setModalLoading(false);
       }
     } catch (error) {
+      if (error.errorFields) return;
       console.error("Error updating payment:", error);
-      message.error("Failed to update payment");
+      message.error(error.response?.data?.message || "Failed to update payment");
       setModalLoading(false);
+    } finally {
+      setSavingPayment(false);
     }
   };
 
@@ -422,15 +446,30 @@ const PaymentManagement = () => {
       ),
     },
     {
-      title: "Total Amount",
+      title: "Total Collected",
       dataIndex: "total_amount",
       key: "total_amount",
-      render: (amount) => (
-        <Text strong style={{ color: successColor }}>
-          ₱{amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-        </Text>
+      render: (amount, vendor) => {
+        const rentAmount = Number(amount) || 0;
+        const electricityAmount = Number(vendor.total_electricity_amount) || 0;
+        const total = rentAmount + electricityAmount;
+
+        return (
+          <div className="vendor-payment-total-cell">
+            <Text strong style={{ color: successColor }}>
+              ₱{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <Text type="secondary">
+              Rent ₱{rentAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {' · '}Electricity ₱{electricityAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+          </div>
+        );
+      },
+      sorter: (a, b) => (
+        (Number(a.total_amount) || 0) + (Number(a.total_electricity_amount) || 0)
+        - ((Number(b.total_amount) || 0) + (Number(b.total_electricity_amount) || 0))
       ),
-      sorter: (a, b) => a.total_amount - b.total_amount,
     },
     {
       title: "Last Payment",
@@ -507,24 +546,39 @@ const PaymentManagement = () => {
       ),
     },
     {
-      title: "Total Amount",
+      title: "Total Collected",
       dataIndex: "total_amount",
       key: "total_amount",
-      render: (amount, record) => (
-        <div>
-          <Text strong style={{ color: successColor }}>
-            ₱{amount ? parseFloat(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
-          </Text>
-          {record.payment_count > 1 && (
-            <div>
-              <Text style={{ fontSize: "12px", color: textSecondary }}>
-                ({record.payment_count} payments)
+      render: (amount, record) => {
+        const rentAmount = Number(amount) || 0;
+        const electricityAmount = Number(record.total_electricity_amount) || 0;
+        const total = rentAmount + electricityAmount;
+
+        return (
+          <div className="payment-collection-summary">
+            <Text strong style={{ color: successColor }}>
+              ₱{total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+            <div className="payment-collection-breakdown">
+              <Text type="secondary">
+                Rent ₱{rentAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+              <Text type="secondary">
+                Electricity ₱{electricityAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </Text>
             </div>
-          )}
-        </div>
+            {record.payment_count > 1 && (
+              <Text type="secondary" className="payment-collection-count">
+                {record.payment_count} payments
+              </Text>
+            )}
+          </div>
+        );
+      },
+      sorter: (a, b) => (
+        (Number(a.total_amount) || 0) + (Number(a.total_electricity_amount) || 0)
+        - ((Number(b.total_amount) || 0) + (Number(b.total_electricity_amount) || 0))
       ),
-      sorter: (a, b) => a.total_amount - b.total_amount,
     },
     {
       title: "Stall Numbers",
@@ -617,9 +671,15 @@ const PaymentManagement = () => {
     },
   ];
 
-  const totalCollected = vendors.reduce((sum, vendor) => sum + vendor.total_amount, 0);
+  const totalCollected = vendors.reduce((sum, vendor) => (
+    sum + (Number(vendor.total_amount) || 0) + (Number(vendor.total_electricity_amount) || 0)
+  ), 0);
   const totalVendors = vendors.length;
   const activeVendors = vendors.filter(v => v.total_payments > 0).length;
+  const editRentPreviewAmount = Number(watchedRentAmount ?? editingPayment?.amount) || 0;
+  const editElectricityPreviewAmount = Number(
+    watchedElectricityAmount ?? editingPayment?.electricity_amount
+  ) || 0;
   const pageLoading = initialLoading;
 
   return (
@@ -828,10 +888,15 @@ const PaymentManagement = () => {
               <div>Payment details</div>
               <Text type="secondary" className="payment-modal-subtitle">
                 {selectedPaymentGroup?.payment_date ? new Date(selectedPaymentGroup.payment_date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : 'Date unavailable'}
-                {' · '}{selectedPaymentGroup?.payment_count || 0} payment(s) · ₱{(() => {
+                {' · '}{selectedPaymentGroup?.payment_count || 0} payment(s) · Total collected ₱{(() => {
                   const payments = selectedPaymentGroup?.original_payments || [];
-                  const totalAmount = payments.reduce((sum, payment) => sum + parseFloat(payment.amount || 0), 0);
-                  return totalAmount.toLocaleString();
+                  const totalAmount = payments.reduce((sum, payment) => (
+                    sum + (Number(payment.amount) || 0) + (Number(payment.electricity_amount) || 0)
+                  ), 0);
+                  return totalAmount.toLocaleString(undefined, {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  });
                 })()}
               </Text>
             </div>
@@ -871,10 +936,17 @@ const PaymentManagement = () => {
             </div>
           </div>
         )}
-        {/* Calculate total amount for detailed payments */}
         {(() => {
           const payments = selectedPaymentGroup?.original_payments || [];
-          const totalAmount = payments.reduce((sum, payment) => sum + parseFloat(payment.amount || 0), 0);
+          const totalRent = payments.reduce(
+            (sum, payment) => sum + (Number(payment.amount) || 0),
+            0
+          );
+          const totalElectricity = payments.reduce(
+            (sum, payment) => sum + (Number(payment.electricity_amount) || 0),
+            0
+          );
+          const totalCollected = totalRent + totalElectricity;
           
           return (
               <Table
@@ -901,15 +973,44 @@ const PaymentManagement = () => {
                   ),
                 },
                 {
-                  title: "Amount",
+                  title: "Rent",
                   dataIndex: "amount",
                   key: "amount",
                   render: (amount) => (
                     <Text strong style={{ color: successColor }}>
-                      ₱{amount ? parseFloat(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "0.00"}
+                      ₱{(Number(amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </Text>
                   ),
-                  sorter: (a, b) => parseFloat(a.amount || 0) - parseFloat(b.amount || 0),
+                  sorter: (a, b) => (Number(a.amount) || 0) - (Number(b.amount) || 0),
+                },
+                {
+                  title: "Electricity",
+                  dataIndex: "electricity_amount",
+                  key: "electricity_amount",
+                  render: (amount) => (
+                    <Text strong style={{ color: "#77619a" }}>
+                      ₱{(Number(amount) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                  ),
+                  sorter: (a, b) => (
+                    (Number(a.electricity_amount) || 0) - (Number(b.electricity_amount) || 0)
+                  ),
+                },
+                {
+                  title: "Total collected",
+                  key: "total_collected",
+                  render: (_, payment) => (
+                    <Text strong style={{ color: textPrimary }}>
+                      ₱{(
+                        (Number(payment.amount) || 0)
+                        + (Number(payment.electricity_amount) || 0)
+                      ).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </Text>
+                  ),
+                  sorter: (a, b) => (
+                    (Number(a.amount) || 0) + (Number(a.electricity_amount) || 0)
+                    - ((Number(b.amount) || 0) + (Number(b.electricity_amount) || 0))
+                  ),
                 },
                 {
                   title: "Stall",
@@ -1002,7 +1103,7 @@ const PaymentManagement = () => {
                 showTotal: (total, range) =>
                   `Showing ${range[0]} to ${range[1]} of ${total} payments`,
               }}
-              scroll={{ x: 800 }}
+              scroll={{ x: 1050 }}
               summary={() => (
                 <Table.Summary fixed>
                   <Table.Summary.Row>
@@ -1020,10 +1121,20 @@ const PaymentManagement = () => {
                           fontWeight: "700"
                         }}
                       >
-                        ₱{totalAmount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        ₱{totalRent.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </Text>
                     </Table.Summary.Cell>
-                    <Table.Summary.Cell index={3} colSpan={3}>
+                    <Table.Summary.Cell index={3}>
+                      <Text strong style={{ color: "#77619a" }}>
+                        ₱{totalElectricity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </Text>
+                    </Table.Summary.Cell>
+                    <Table.Summary.Cell index={4}>
+                      <Text strong style={{ fontSize: "16px", color: textPrimary }}>
+                        ₱{totalCollected.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </Text>
+                    </Table.Summary.Cell>
+                    <Table.Summary.Cell index={5} colSpan={3}>
                       {/* Empty cells for remaining columns */}
                     </Table.Summary.Cell>
                   </Table.Summary.Row>
@@ -1053,12 +1164,13 @@ const PaymentManagement = () => {
             type="primary"
             icon={<FiSave />}
             onClick={handleSave}
+            loading={savingPayment}
             style={{ background: primaryColor, border: "none" }}
           >
             Save Changes
           </Button>,
         ]}
-        width={600}
+        width={760}
         centered
         closeIcon={<CloseOutlined />}
         styles={{ mask: { backgroundColor: 'rgba(20, 33, 61, 0.58)', backdropFilter: 'blur(6px)' } }}
@@ -1068,7 +1180,47 @@ const PaymentManagement = () => {
           <FiEdit />
           <div>
             <strong>Update payment information</strong>
-            <span>Change only the details that need correction, then save the record.</span>
+            <span>Update the receipt or payment details. Rent and electricity are recorded separately.</span>
+          </div>
+        </div>
+        <div className="payment-edit-record">
+          <div className="payment-edit-context">
+            <div>
+              <Text type="secondary">Vendor</Text>
+              <Text strong>
+                {selectedVendor
+                  ? `${selectedVendor.first_name} ${selectedVendor.last_name}`
+                  : 'Vendor unavailable'}
+              </Text>
+            </div>
+            <div>
+              <Text type="secondary">Stall</Text>
+              <Tag color="blue">{editingPayment?.stall?.stall_number || 'Not linked'}</Tag>
+            </div>
+            <div>
+              <Text type="secondary">Payment date</Text>
+              <Text strong>
+                {editingPayment?.payment_date
+                  ? dayjs(editingPayment.payment_date).format('MMM D, YYYY')
+                  : '—'}
+              </Text>
+            </div>
+          </div>
+          <div className="payment-edit-amount-preview">
+            <div>
+              <Text type="secondary">Rent</Text>
+              <Text strong>{formatPaymentCurrency(editRentPreviewAmount)}</Text>
+            </div>
+            <div>
+              <Text type="secondary">Electricity</Text>
+              <Text strong>{formatPaymentCurrency(editElectricityPreviewAmount)}</Text>
+            </div>
+            <div className="payment-edit-preview-total">
+              <Text type="secondary">Total collected</Text>
+              <Text strong>
+                {formatPaymentCurrency(editRentPreviewAmount + editElectricityPreviewAmount)}
+              </Text>
+            </div>
           </div>
         </div>
         <Form
@@ -1105,19 +1257,41 @@ const PaymentManagement = () => {
             <Col xs={24} sm={12}>
               <Form.Item
                 name="amount"
-                label="Amount"
+                label="Rent amount"
                 rules={[{ required: true, message: "Please enter amount" }]}
               >
                 <InputNumber
                   style={{ width: "100%" }}
-                  placeholder="Enter amount"
+                  placeholder="Enter rent amount"
                   min={0}
                   precision={2}
                   formatter={(value) => `₱ ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}
-                  parser={(value) => value.replace(/₱\s?|(,*)/g, "")}
+                  parser={(value) => (value || "").replace(/₱\s?|(,*)/g, "")}
                 />
               </Form.Item>
             </Col>
+            <Col xs={24} sm={12}>
+              <Form.Item
+                name="electricity_amount"
+                label="Electricity amount"
+                rules={[
+                  { required: true, message: "Enter the electricity amount (use 0 if none)" },
+                  { type: "number", min: 0, message: "Electricity amount cannot be negative" },
+                ]}
+                extra="Enter 0 when no electricity was collected."
+              >
+                <InputNumber
+                  style={{ width: "100%" }}
+                  placeholder="Enter electricity amount"
+                  min={0}
+                  precision={2}
+                  formatter={(value) => `₱ ${value}`.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}
+                  parser={(value) => (value || "").replace(/₱\s?|(,*)/g, "")}
+                />
+              </Form.Item>
+            </Col>
+          </Row>
+          <Row gutter={16}>
             <Col xs={24} sm={12}>
               <Form.Item
                 name="payment_date"

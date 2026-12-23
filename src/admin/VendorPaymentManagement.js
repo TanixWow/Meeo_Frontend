@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 
 import dayjs from 'dayjs';
 import {
@@ -20,6 +20,7 @@ import {
   Alert,
   Row,
   Col,
+  Spin,
 
 
   message,
@@ -57,8 +58,46 @@ import './VendorPaymentManagement.css';
 const { Title, Text } = Typography;
 const { Option } = Select;
 
+const getDepositConsumptionAppliedGroups = record => {
+  const values = record?.new_values || {};
+  const appliedTo = Array.isArray(values.applied_to) ? values.applied_to : [];
+  const recordedAppliedMonths = Array.isArray(values.applied_months) ? values.applied_months : [];
+  const appliedMonths = recordedAppliedMonths.length
+    ? recordedAppliedMonths
+    : appliedTo.flatMap(item => (
+      (Array.isArray(item.months) ? item.months : []).map(month => ({ ...item, ...month }))
+    ));
+  const monthOrder = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  const groups = appliedMonths.reduce((result, item) => {
+    const key = `${item.year}-${item.month}`;
+    if (!result[key]) {
+      result[key] = {
+        year: Number(item.year),
+        month: item.month,
+        amount: 0,
+        items: [],
+      };
+    }
+    result[key].amount += Number(item.amount) || 0;
+    result[key].items.push(item);
+    return result;
+  }, {});
+
+  return Object.values(groups).sort((left, right) => (
+    left.year - right.year
+    || monthOrder.indexOf(left.month) - monthOrder.indexOf(right.month)
+  ));
+};
+
 const VendorPaymentManagement = () => {
   const [vendors, setVendors] = useState([]);
+  const [vendorAnalysisBalances, setVendorAnalysisBalances] = useState({});
+  const [vendorAnalysisErrors, setVendorAnalysisErrors] = useState({});
+  const [vendorTablePagination, setVendorTablePagination] = useState({ current: 1, pageSize: 10 });
+  const [vendorTableVisibleIds, setVendorTableVisibleIds] = useState(null);
   const [loading, setLoading] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [bulkPaymentModal, setBulkPaymentModal] = useState(false);
@@ -86,6 +125,8 @@ const VendorPaymentManagement = () => {
   const [selectedVendorForBreakdown, setSelectedVendorForBreakdown] = useState(null);
   const [monthSelectionModal, setMonthSelectionModal] = useState(false);
   const [selectedVendorForMonthPayment, setSelectedVendorForMonthPayment] = useState(null);
+  const [monthPaymentAnalysisLoading, setMonthPaymentAnalysisLoading] = useState(false);
+  const monthPaymentAnalysisRequestId = useRef(0);
   const [selectedMonths, setSelectedMonths] = useState([]);
   const [selectedMonthsYear, setSelectedMonthsYear] = useState(dayjs().year());
   const [customPaymentAmount, setCustomPaymentAmount] = useState('');
@@ -138,8 +179,20 @@ const VendorPaymentManagement = () => {
   const [depositConsumptionModal, setDepositConsumptionModal] = useState(false);
   const [customDepositAmount, setCustomDepositAmount] = useState('');
   const [depositAmountMode, setDepositAmountMode] = useState('full');
-  const [selectedMonthForDeposit, setSelectedMonthForDeposit] = useState(null);
-  const [selectedDepositSourceRentalIds, setSelectedDepositSourceRentalIds] = useState([]);
+  const [selectedMonthsForDeposit, setSelectedMonthsForDeposit] = useState([]);
+  const [depositMonthlyBreakdown, setDepositMonthlyBreakdown] = useState([]);
+  const [depositMonthlyBreakdownLoading, setDepositMonthlyBreakdownLoading] = useState(false);
+  const [depositMonthlyBreakdownError, setDepositMonthlyBreakdownError] = useState('');
+  const depositMonthlyBreakdownRequestId = useRef(0);
+  const [depositReportVisible, setDepositReportVisible] = useState(false);
+  const [selectedDepositConsumption, setSelectedDepositConsumption] = useState(null);
+  const [depositReportRows, setDepositReportRows] = useState([]);
+  const [depositReportLoading, setDepositReportLoading] = useState(false);
+  const [depositReportPagination, setDepositReportPagination] = useState({
+    current: 1,
+    pageSize: 25,
+    total: 0,
+  });
   const [unoccupiedPaymentModal, setUnoccupiedPaymentModal] = useState(false);
   const [selectedUnoccupiedRental, setSelectedUnoccupiedRental] = useState(null);
   const [unoccupiedPaymentAmount, setUnoccupiedPaymentAmount] = useState(0);
@@ -178,16 +231,10 @@ const VendorPaymentManagement = () => {
     try {
       // Add cache-busting parameter
       const response = await api.get('/vendor-payments?t=' + Date.now());
-      
-      // Check the specific vendor that was updated
-      if (selectedVendor) {
-        const updatedVendor = response.data.data.find(v => v.id === selectedVendor.id);
-        if (updatedVendor) {
-          // Calculate the new total deposit
-          const newTotalDeposit = getTotalDepositAmount(updatedVendor);
-        }
-      }
-      
+
+      setVendorAnalysisBalances({});
+      setVendorAnalysisErrors({});
+      setVendorTableVisibleIds(null);
       setVendors(response.data.data);
     } catch (error) {
       message.error('Failed to fetch vendors');
@@ -291,14 +338,51 @@ const VendorPaymentManagement = () => {
     }
   };
 
-  const handlePaySelectedMonths = (vendor) => {
+  const handlePaySelectedMonths = async (vendor) => {
+    const requestId = monthPaymentAnalysisRequestId.current + 1;
+    const year = dayjs().year();
+    monthPaymentAnalysisRequestId.current = requestId;
     setSelectedVendorForMonthPayment(vendor);
     setSelectedMonths([]);
-    setSelectedMonthsYear(dayjs().year());
+    setSelectedMonthsYear(year);
     setPaymentDate(dayjs());
     setOrNumber('');
     setCustomPaymentAmount('');
     setMonthSelectionModal(true);
+    setMonthPaymentAnalysisLoading(true);
+
+    try {
+      const response = await api.get(`/vendor-analysis/vendor/${vendor.id}`, {
+        params: { year, include_payment_details: false },
+      });
+      if (requestId !== monthPaymentAnalysisRequestId.current) return;
+      if (!Array.isArray(response.data?.monthly_breakdown)) {
+        throw new Error('Vendor Analysis did not return monthly balances.');
+      }
+
+      setSelectedVendorForMonthPayment({
+        ...vendor,
+        monthly_balances: response.data.monthly_breakdown,
+      });
+      setVendorAnalysisBalances(previous => ({
+        ...previous,
+        [vendor.id]: response.data.monthly_breakdown,
+      }));
+      setVendorAnalysisErrors(previous => {
+        const next = { ...previous };
+        delete next[vendor.id];
+        return next;
+      });
+    } catch (error) {
+      if (requestId !== monthPaymentAnalysisRequestId.current) return;
+      setMonthSelectionModal(false);
+      setSelectedVendorForMonthPayment(null);
+      message.error(error.response?.data?.message || error.message || 'Failed to load Vendor Analysis balances.');
+    } finally {
+      if (requestId === monthPaymentAnalysisRequestId.current) {
+        setMonthPaymentAnalysisLoading(false);
+      }
+    }
   };
 
   const loadPastYearBalances = async (vendorId, year) => {
@@ -481,14 +565,12 @@ const VendorPaymentManagement = () => {
       return;
     }
 
-    // Get rentals with balances in selected months
-    const rentalsWithSelectedMonthBalance = selectedVendorForMonthPayment.rentals?.filter(rental => {
-      const monthlyBalances = rental.monthly_balances || [];
-      return selectedMonths.some(monthIndex => (monthlyBalances[monthIndex]?.balance || 0) > 0);
-    }) || [];
+    const activeRentals = selectedVendorForMonthPayment.rentals?.filter(
+      rental => !rental.is_unoccupied
+    ) || [];
 
-    if (rentalsWithSelectedMonthBalance.length === 0) {
-      message.error('No rentals found with balances in selected months');
+    if (activeRentals.length === 0) {
+      message.error('No active stalls are available for this vendor.');
       return;
     }
 
@@ -510,7 +592,7 @@ const VendorPaymentManagement = () => {
     const paymentData = {
       applied_year: selectedMonthsYear,
       selected_months: selectedMonths,
-      rental_ids: rentalsWithSelectedMonthBalance.map(r => r.rental_id),
+      rental_ids: activeRentals.map(rental => rental.rental_id),
       or_number: orNumber.trim(),
       payment_date: paymentDate.format('YYYY-MM-DD'),
       custom_amount: customPaymentAmount.trim() ? paymentAmount : null,
@@ -1347,44 +1429,119 @@ const VendorPaymentManagement = () => {
     }
   };
 
-  const handleDepositConsumption = (vendor) => {
+  const handleDepositConsumption = async (vendor) => {
+    const requestId = depositMonthlyBreakdownRequestId.current + 1;
+    const cachedMonthlyBreakdown = vendorAnalysisBalances[vendor.id];
+    depositMonthlyBreakdownRequestId.current = requestId;
     setSelectedVendor(vendor);
     setDepositConsumptionModal(true);
-    setSelectedMonthForDeposit(null);
+    setSelectedMonthsForDeposit([]);
     setSelectedPaymentForDeposit(null);
-    setSelectedDepositSourceRentalIds([]);
     setSelectedRentals([]);
-    setOrNumber('');
-    setPaymentDate(dayjs());
     setUseDeposit(true);
     setCustomDepositAmount('');
     setDepositAmountMode('full');
+    setDepositMonthlyBreakdown([]);
+    setDepositMonthlyBreakdownError('');
+    setDepositMonthlyBreakdownLoading(true);
+
+    if (Array.isArray(cachedMonthlyBreakdown)) {
+      setDepositMonthlyBreakdown(cachedMonthlyBreakdown);
+      setDepositMonthlyBreakdownLoading(false);
+      return;
+    }
+
+    try {
+      const response = await api.get(`/vendor-analysis/vendor/${vendor.id}`, {
+        params: { year: dayjs().year(), include_payment_details: false },
+      });
+      if (requestId !== depositMonthlyBreakdownRequestId.current) return;
+      if (!Array.isArray(response.data?.monthly_breakdown)) {
+        throw new Error('The vendor analysis response did not include monthly deposit balances.');
+      }
+      setDepositMonthlyBreakdown(response.data.monthly_breakdown);
+      setVendorAnalysisBalances(previous => ({
+        ...previous,
+        [vendor.id]: response.data.monthly_breakdown,
+      }));
+      setVendorAnalysisErrors(previous => {
+        const next = { ...previous };
+        delete next[vendor.id];
+        return next;
+      });
+    } catch (error) {
+      if (requestId !== depositMonthlyBreakdownRequestId.current) return;
+      const errorMessage = error.response?.data?.message
+        || error.message
+        || 'Failed to load monthly deposit balances';
+      setDepositMonthlyBreakdownError(errorMessage);
+      setVendorAnalysisErrors(previous => ({ ...previous, [vendor.id]: error }));
+      message.error(errorMessage);
+    } finally {
+      if (requestId === depositMonthlyBreakdownRequestId.current) {
+        setDepositMonthlyBreakdownLoading(false);
+      }
+    }
   };
 
+  const loadDepositConsumptionReport = async (page = 1, pageSize = 25) => {
+    setDepositReportLoading(true);
+    try {
+      const response = await api.get('/vendor-payments/deposit-consumptions', {
+        params: { page, per_page: pageSize },
+      });
+      setDepositReportRows(response.data?.data || []);
+      setDepositReportPagination({
+        current: response.data?.current_page || page,
+        pageSize: response.data?.per_page || pageSize,
+        total: response.data?.total || 0,
+      });
+    } catch (error) {
+      message.error(error.response?.data?.message || 'Failed to load deposit consumption report.');
+    } finally {
+      setDepositReportLoading(false);
+    }
+  };
+
+  const showDepositConsumptionReport = () => {
+    setDepositReportVisible(true);
+    loadDepositConsumptionReport();
+  };
+
+  const selectedDepositValues = selectedDepositConsumption?.new_values || {};
+  const selectedDepositSourceMonths = Array.isArray(selectedDepositValues.source_months)
+    ? selectedDepositValues.source_months
+    : [];
+  const selectedDepositAppliedTo = Array.isArray(selectedDepositValues.applied_to)
+    ? selectedDepositValues.applied_to
+    : [];
+  const selectedDepositAppliedGroups = getDepositConsumptionAppliedGroups(selectedDepositConsumption);
+
   const getTotalDepositAmount = (vendor) => {
-    const monthlyBalances = vendor.monthly_balances || [];
+    const monthlyBalances = vendorAnalysisBalances[vendor?.id] || [];
+    return monthlyBalances.reduce((sum, month) => (
+      sum + (Number(month.deposit) || 0)
+    ), 0);
+  };
+
+  const getAnalysisTotalDepositAmount = () => {
+    const monthlyBalances = depositMonthlyBreakdown;
     return monthlyBalances.reduce((sum, month) => {
-      const deposit = month.deposit || 0; // Use backend-provided deposit
-      return sum + deposit;
+      return sum + (Number(month.deposit) || 0);
     }, 0);
   };
 
-  const getAvailableMonthsForDeposit = (vendor) => {
-    // Use vendor-level monthly balances instead of calculating from individual rentals
+  const getAvailableMonthsForDeposit = () => {
     const monthsWithDeposits = [];
-    
-    // Get vendor monthly balances directly (already calculated correctly at backend)
-    const vendorMonthlyBalances = vendor.monthly_balances || [];
-    
-    vendorMonthlyBalances.forEach((monthBalance, monthIndex) => {
-      // Only add months that have deposits
-      if (monthBalance.deposit > 0) {
+    depositMonthlyBreakdown.forEach((monthBalance, monthIndex) => {
+      const deposit = Number(monthBalance.deposit) || 0;
+      if (deposit > 0) {
         monthsWithDeposits.push({
           monthIndex: monthIndex,
           month: monthBalance.month,
-          totalDeposit: monthBalance.deposit, // Use backend-calculated deposit
-          monthlyRate: monthBalance.monthly_rate,
-          totalPayments: monthBalance.payment
+          totalDeposit: deposit,
+          monthlyRate: Number(monthBalance.monthly_rate) || 0,
+          totalPayments: Number(monthBalance.payment) || 0,
         });
       }
     });
@@ -1392,47 +1549,13 @@ const VendorPaymentManagement = () => {
     return monthsWithDeposits;
   };
 
-  const getDepositSourcesForMonth = (vendor, monthIndex) => (
-    (vendor?.rentals || [])
-      .map(rental => ({
-        rentalId: rental.rental_id,
-        stallNumber: rental.stall_number,
-        sectionName: rental.section_name || 'Section unavailable',
-        deposit: Number(rental.monthly_balances?.[monthIndex]?.deposit || 0),
-        monthlyRate: Number(rental.monthly_balances?.[monthIndex]?.monthly_rate || 0),
-        totalPayments: Number(rental.monthly_balances?.[monthIndex]?.payment || 0),
-      }))
-      .filter(source => source.deposit > 0)
+  const selectedDepositSourceAmountCents = selectedMonthsForDeposit.reduce(
+    (total, month) => total + Math.round(month.totalDeposit * 100),
+    0
   );
 
-  const getDepositSourceGroups = (vendor, monthIndex) => {
-    const groups = new Map();
-    getDepositSourcesForMonth(vendor, monthIndex).forEach(source => {
-      const key = source.sectionName.trim().toLocaleLowerCase();
-      const group = groups.get(key) || {
-        sectionName: source.sectionName,
-        sources: [],
-        totalDeposit: 0,
-      };
-      group.sources.push(source);
-      group.totalDeposit += source.deposit;
-      groups.set(key, group);
-    });
-    return Array.from(groups.values());
-  };
-
-  const depositSources = selectedMonthForDeposit
-    ? getDepositSourcesForMonth(selectedVendor, selectedMonthForDeposit.monthIndex)
-    : [];
-  const depositSourceGroups = selectedMonthForDeposit
-    ? getDepositSourceGroups(selectedVendor, selectedMonthForDeposit.monthIndex)
-    : [];
-  const selectedDepositSourceAmountCents = depositSources
-    .filter(source => selectedDepositSourceRentalIds.includes(source.rentalId))
-    .reduce((sum, source) => sum + Math.round(source.deposit * 100), 0);
-
   const getDepositAmountToConsume = () => {
-    if (!selectedMonthForDeposit) return 0;
+    if (selectedMonthsForDeposit.length === 0) return 0;
     return depositAmountMode === 'custom'
       ? Number(customDepositAmount)
       : selectedDepositSourceAmountCents / 100;
@@ -1442,9 +1565,7 @@ const VendorPaymentManagement = () => {
   const availableDepositCents = selectedDepositSourceAmountCents;
   const isDepositAmountValid = Number.isFinite(depositAmountCents)
     && depositAmountCents > 0
-    && depositAmountCents <= availableDepositCents
-    && selectedDepositSourceRentalIds.length > 0
-    && (selectedRentals.length === 0 || depositAmountCents >= selectedRentals.length);
+    && depositAmountCents <= availableDepositCents;
 
   // Memoized calculations for better performance
   const filteredVendors = useMemo(() => {
@@ -1459,6 +1580,72 @@ const VendorPaymentManagement = () => {
         contactNumber.includes(searchLower);
     });
   }, [vendors, searchText]);
+
+  useEffect(() => {
+    const firstItemIndex = (vendorTablePagination.current - 1) * vendorTablePagination.pageSize;
+    const currentPageVendors = vendorTableVisibleIds
+      ? vendorTableVisibleIds
+        .map(vendorId => filteredVendors.find(vendor => vendor.id === vendorId))
+        .filter(Boolean)
+      : filteredVendors.slice(firstItemIndex, firstItemIndex + vendorTablePagination.pageSize);
+    const vendorsToLoad = currentPageVendors.filter(vendor => (
+      !Array.isArray(vendorAnalysisBalances[vendor.id])
+      && !vendorAnalysisErrors[vendor.id]
+    ));
+
+    if (vendorsToLoad.length === 0) return undefined;
+
+    let active = true;
+    const loadVendorAnalysisBalances = async () => {
+      const results = await Promise.all(vendorsToLoad.map(async (vendor) => {
+        try {
+          const response = await api.get(`/vendor-analysis/vendor/${vendor.id}`, {
+            params: { year: dayjs().year(), include_payment_details: false },
+          });
+          if (!Array.isArray(response.data?.monthly_breakdown)) {
+            throw new Error('Vendor Analysis did not return monthly deposit balances.');
+          }
+          return { vendorId: vendor.id, monthlyBreakdown: response.data.monthly_breakdown };
+        } catch (error) {
+          return { vendorId: vendor.id, error };
+        }
+      }));
+
+      if (!active) return;
+
+      const balances = {};
+      const errors = {};
+      results.forEach((result) => {
+        if (result.error) {
+          errors[result.vendorId] = result.error;
+          console.error(`Failed to load Vendor Analysis deposits for vendor ${result.vendorId}:`, result.error);
+        } else {
+          balances[result.vendorId] = result.monthlyBreakdown;
+        }
+      });
+
+      if (Object.keys(balances).length > 0) {
+        setVendorAnalysisBalances(previous => ({ ...previous, ...balances }));
+      }
+      if (Object.keys(errors).length > 0) {
+        setVendorAnalysisErrors(previous => ({ ...previous, ...errors }));
+        message.error(`Failed to load Vendor Analysis deposits for ${Object.keys(errors).length} vendor(s).`);
+      }
+    };
+
+    const timeoutId = setTimeout(loadVendorAnalysisBalances, 200);
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+    };
+  }, [
+    filteredVendors,
+    vendorTablePagination.current,
+    vendorTablePagination.pageSize,
+    vendorTableVisibleIds,
+    vendorAnalysisBalances,
+    vendorAnalysisErrors,
+  ]);
 
   const stats = useMemo(() => {
     const totalVendors = vendors.length;
@@ -1649,18 +1836,20 @@ const VendorPaymentManagement = () => {
       dataIndex: 'total_deposit',
       key: 'total_deposit',
       render: (_, record) => {
-        // Calculate total deposit from monthly balances (use backend-provided deposit values)
-        const monthlyBalances = record.monthly_balances || [];
-        const totalDeposit = monthlyBalances.reduce((sum, month) => {
-          const deposit = month.deposit || 0; // Use backend-provided deposit
-          return sum + deposit;
-        }, 0);
+        const hasAnalysisBalances = Array.isArray(vendorAnalysisBalances[record.id]);
+        const totalDeposit = hasAnalysisBalances ? getTotalDepositAmount(record) : null;
 
         return (
           <div>
-            <Text strong style={{ color: totalDeposit > 0 ? '#52c41a' : '#8c8c8c' }}>
-              {fmtMoney(totalDeposit)}
-            </Text>
+            {hasAnalysisBalances ? (
+              <Text strong style={{ color: totalDeposit > 0 ? '#52c41a' : '#8c8c8c' }}>
+                {fmtMoney(totalDeposit)}
+              </Text>
+            ) : (
+              <Text type={vendorAnalysisErrors[record.id] ? 'danger' : 'secondary'}>
+                {vendorAnalysisErrors[record.id] ? 'Unavailable' : 'Loading...'}
+              </Text>
+            )}
             {totalDeposit > 0 && (
               <div>
                 <Text type="secondary" style={{ fontSize: '11px' }}>
@@ -1672,9 +1861,7 @@ const VendorPaymentManagement = () => {
         );
       },
       sorter: (a, b) => {
-        const depositA = (a.monthly_balances || []).reduce((sum, month) => (month.deposit || 0) + sum, 0);
-        const depositB = (b.monthly_balances || []).reduce((sum, month) => (month.deposit || 0) + sum, 0);
-        return depositA - depositB;
+        return getTotalDepositAmount(a) - getTotalDepositAmount(b);
       },
     },
     {
@@ -1790,7 +1977,10 @@ const VendorPaymentManagement = () => {
                 icon={<MoneyCollectOutlined />}
                 size="small"
                 onClick={() => handleDepositConsumption(record)}
-                disabled={getTotalDepositAmount(record) <= 0}
+                disabled={
+                  !Array.isArray(vendorAnalysisBalances[record.id])
+                  || getTotalDepositAmount(record) <= 0
+                }
                 type={getTotalDepositAmount(record) > 0 ? "primary" : "default"}
                 style={{
                   backgroundColor: getTotalDepositAmount(record) > 0 ? '#52c41a' : undefined,
@@ -1907,13 +2097,20 @@ const VendorPaymentManagement = () => {
             </div>
           </div>
           <div className="vendor-search-container">
+            <Button icon={<EyeOutlined />} onClick={showDepositConsumptionReport}>
+              Consumption Report
+            </Button>
             <Input
               className="vendor-search-input"
               placeholder="Search vendor name or contact number..."
               prefix={<SearchOutlined style={{ color: '#1890ff' }} />}
               aria-label="Search vendor name or contact number"
               value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
+              onChange={(e) => {
+                setSearchText(e.target.value);
+                setVendorTablePagination(previous => ({ ...previous, current: 1 }));
+                setVendorTableVisibleIds(null);
+              }}
               allowClear={true}
             />
           </div>
@@ -1928,10 +2125,22 @@ const VendorPaymentManagement = () => {
             emptyText: searchText ? 'No vendors match your search.' : 'No vendor payment accounts found.'
           }}
           pagination={{
-            pageSize: 10,
+            ...vendorTablePagination,
             showSizeChanger: true,
             showQuickJumper: true,
             showTotal: (total) => `Total ${total} vendors${searchText ? ` (filtered from ${vendors.length})` : ''}`
+          }}
+          onChange={(pagination, filters, sorter, extra) => {
+            const current = pagination.current || 1;
+            const pageSize = pagination.pageSize || 10;
+            const sortedVendors = extra.currentDataSource || filteredVendors;
+            const firstItemIndex = (current - 1) * pageSize;
+            setVendorTablePagination({ current, pageSize });
+            setVendorTableVisibleIds(
+              sortedVendors
+                .slice(firstItemIndex, firstItemIndex + pageSize)
+                .map(vendor => vendor.id)
+            );
           }}
           scroll={{ x: 1200 }}
           rowClassName={(record) =>
@@ -3109,16 +3318,29 @@ const VendorPaymentManagement = () => {
           </div>
         }
         open={monthSelectionModal}
-        onCancel={() => setMonthSelectionModal(false)}
+        onCancel={() => {
+          monthPaymentAnalysisRequestId.current += 1;
+          setMonthSelectionModal(false);
+          setMonthPaymentAnalysisLoading(false);
+          setSelectedVendorForMonthPayment(null);
+        }}
         footer={[
-          <Button key="cancel" onClick={() => setMonthSelectionModal(false)}>
+          <Button
+            key="cancel"
+            onClick={() => {
+              monthPaymentAnalysisRequestId.current += 1;
+              setMonthSelectionModal(false);
+              setMonthPaymentAnalysisLoading(false);
+              setSelectedVendorForMonthPayment(null);
+            }}
+          >
             Cancel
           </Button>,
           <Button
             key="pay"
             type="primary"
             onClick={handlePaySelectedMonthsBalance}
-            disabled={selectedMonths.length === 0 || !orNumber.trim()}
+            disabled={monthPaymentAnalysisLoading || selectedMonths.length === 0 || !orNumber.trim()}
             loading={processingPayment}
           >
             Record Payment ({selectedMonths.length})
@@ -3135,7 +3357,11 @@ const VendorPaymentManagement = () => {
         }}
         className="vendor-modal month-selection-modal"
       >
-        {selectedVendorForMonthPayment && (
+        {monthPaymentAnalysisLoading ? (
+          <div style={{ padding: 48, textAlign: 'center' }}>
+            <Spin tip="Loading Vendor Analysis balances..." />
+          </div>
+        ) : selectedVendorForMonthPayment && (
           <div className="month-selection-content">
             <div className="modal-intro">
               <Text type="secondary">
@@ -3693,24 +3919,22 @@ const VendorPaymentManagement = () => {
         }
         open={depositConsumptionModal}
         onCancel={() => {
+          depositMonthlyBreakdownRequestId.current += 1;
           setDepositConsumptionModal(false);
-          setSelectedMonthForDeposit(null);
+          setSelectedMonthsForDeposit([]);
           setSelectedPaymentForDeposit(null);
-          setSelectedDepositSourceRentalIds([]);
           setSelectedRentals([]);
-          setOrNumber('');
           setUseDeposit(false);
           setCustomDepositAmount('');
           setDepositAmountMode('full');
         }}
         footer={[
           <Button key="cancel" onClick={() => {
+            depositMonthlyBreakdownRequestId.current += 1;
             setDepositConsumptionModal(false);
-            setSelectedMonthForDeposit(null);
+            setSelectedMonthsForDeposit([]);
             setSelectedPaymentForDeposit(null);
-            setSelectedDepositSourceRentalIds([]);
             setSelectedRentals([]);
-            setOrNumber('');
             setUseDeposit(false);
             setCustomDepositAmount('');
             setDepositAmountMode('full');
@@ -3723,32 +3947,17 @@ const VendorPaymentManagement = () => {
             icon={<MoneyCollectOutlined />}
             loading={processingPayment}
             disabled={
-              !selectedMonthForDeposit
-              || !orNumber.trim()
-              || !paymentDate
-              || selectedDepositSourceRentalIds.length === 0
+              selectedMonthsForDeposit.length === 0
               || selectedRentals.length === 0
               || !isDepositAmountValid
             }
             onClick={async () => {
-              if (!selectedMonthForDeposit) {
-                message.error('Please select a month with deposit to consume');
-                return;
-              }
-              if (!orNumber.trim()) {
-                message.error('Please enter an OR number');
+              if (selectedMonthsForDeposit.length === 0) {
+                message.error('Please select at least one month with a deposit.');
                 return;
               }
               if (selectedRentals.length === 0) {
                 message.error('Please select at least one stall to apply deposit to');
-                return;
-              }
-              if (selectedDepositSourceRentalIds.length === 0) {
-                message.error('Select at least one source stall or section with an available deposit.');
-                return;
-              }
-              if (!paymentDate) {
-                message.error('Please select a payment date');
                 return;
               }
               if (!isDepositAmountValid) {
@@ -3768,11 +3977,10 @@ const VendorPaymentManagement = () => {
                   rental_ids: selectedRentals,
                   amounts,
                   payment_types: selectedRentals.map(() => 'partial'),
-                  or_number: orNumber.trim(),
-                  payment_date: paymentDate.format('YYYY-MM-DD'),
-                  deposit_month: selectedMonthForDeposit.monthIndex,
-                  deposit_year: dayjs().year(),
-                  source_rental_ids: selectedDepositSourceRentalIds,
+                  source_months: selectedMonthsForDeposit.map(month => ({
+                    deposit_month: month.monthIndex,
+                    deposit_year: dayjs().year(),
+                  })),
                   consume_deposit: true,
                   custom_amount: totalAmountToConsume,
                 };
@@ -3780,17 +3988,40 @@ const VendorPaymentManagement = () => {
                 const response = await api.post(`/vendor-payments/consume-deposit/${selectedVendor.id}`, paymentData);
 
                 if (response.data.success) {
-                  message.success(`Deposit consumed successfully: ${fmtMoney(totalAmountToConsume)}`);
+                  const amountConsumed = Number(response.data.total_amount_consumed ?? totalAmountToConsume);
+                  const remainingDeposit = Number(response.data.remaining_deposit ?? 0);
+                  const appliedMonthTotals = new Map();
+                  (Array.isArray(response.data.applied_months) ? response.data.applied_months : [])
+                    .forEach(allocation => {
+                      const month = `${allocation.month} ${allocation.year}`;
+                      appliedMonthTotals.set(
+                        month,
+                        (appliedMonthTotals.get(month) || 0) + (Number(allocation.amount) || 0)
+                      );
+                    });
+                  const monthOrder = [
+                    'January', 'February', 'March', 'April', 'May', 'June',
+                    'July', 'August', 'September', 'October', 'November', 'December',
+                  ];
+                  const appliedMonthSummary = Array.from(appliedMonthTotals.entries())
+                    .sort(([left], [right]) => {
+                      const [leftMonth, leftYear] = left.split(' ');
+                      const [rightMonth, rightYear] = right.split(' ');
+                      return Number(leftYear) - Number(rightYear)
+                        || monthOrder.indexOf(leftMonth) - monthOrder.indexOf(rightMonth);
+                    })
+                    .map(([month, amount]) => `${month} (${fmtMoney(amount)})`)
+                    .join(', ');
+                  message.success(
+                    `Applied ${fmtMoney(amountConsumed)} to ${appliedMonthSummary || 'outstanding rent months'}. Remaining deposit: ${fmtMoney(remainingDeposit)}.`
+                  );
                   
                   // Reset form and close modal
                   setDepositConsumptionModal(false);
-                  setSelectedMonthForDeposit(null);
+                  setSelectedMonthsForDeposit([]);
                   setSelectedPaymentForDeposit(null);
-                  setSelectedDepositSourceRentalIds([]);
                   setUseDeposit(false);
                   setSelectedRentals([]);
-                  setOrNumber('');
-                  setPaymentDate(dayjs());
                   setCustomDepositAmount('');
                   setDepositAmountMode('full');
                   
@@ -3809,7 +4040,7 @@ const VendorPaymentManagement = () => {
               }
             }}
           >
-            Record Payment
+            Consume Deposit
           </Button>
         ]}
         width={800}
@@ -3833,10 +4064,26 @@ const VendorPaymentManagement = () => {
                   <Text type="secondary">Across all months with a remaining credit</Text>
                 </div>
               </div>
-              <Text className="deposit-summary-total">{fmtMoney(getTotalDepositAmount(selectedVendor))}</Text>
+              <Text className="deposit-summary-total">
+                {depositMonthlyBreakdownLoading ? 'Loading...' : fmtMoney(getAnalysisTotalDepositAmount())}
+              </Text>
             </div>
 
-            {getAvailableMonthsForDeposit(selectedVendor).length === 0 ? (
+            {depositMonthlyBreakdownLoading ? (
+              <Alert
+                message="Loading monthly deposits"
+                description="Retrieving the monthly balances shown in Vendor Analysis."
+                type="info"
+                showIcon
+              />
+            ) : depositMonthlyBreakdownError ? (
+              <Alert
+                message="Unable to load monthly deposits"
+                description={depositMonthlyBreakdownError}
+                type="error"
+                showIcon
+              />
+            ) : getAvailableMonthsForDeposit().length === 0 ? (
               <Alert
                 message="No available deposit"
                 description="This vendor has no deposit balance to apply to a payment."
@@ -3849,24 +4096,25 @@ const VendorPaymentManagement = () => {
                   <div className="deposit-section-heading">
                     <span className="deposit-step">1</span>
                     <div>
-                      <Text strong>Choose a deposit source</Text>
-                      <Text type="secondary">Select a month in {dayjs().year()} that contains the available credit.</Text>
+                      <Text strong>Choose deposit months</Text>
+                      <Text type="secondary">Select one or more months in {dayjs().year()} with available credit.</Text>
                     </div>
                   </div>
                   <Select
                     className="deposit-month-select"
-                    placeholder="Select a month"
-                    value={selectedMonthForDeposit?.monthIndex}
-                    onChange={(monthIndex) => {
-                      const selectedMonth = getAvailableMonthsForDeposit(selectedVendor)
-                        .find(month => month.monthIndex === monthIndex);
-                      setSelectedMonthForDeposit(selectedMonth || null);
-                      setSelectedDepositSourceRentalIds([]);
+                    mode="multiple"
+                    placeholder="Select months"
+                    value={selectedMonthsForDeposit.map(month => month.monthIndex)}
+                    onChange={(monthIndexes) => {
+                      const availableMonths = getAvailableMonthsForDeposit();
+                      setSelectedMonthsForDeposit(availableMonths.filter(month => (
+                        monthIndexes.includes(month.monthIndex)
+                      )));
                       setCustomDepositAmount('');
                       setDepositAmountMode('full');
                     }}
                   >
-                    {getAvailableMonthsForDeposit(selectedVendor).map(month => (
+                    {getAvailableMonthsForDeposit().map(month => (
                       <Option key={month.monthIndex} value={month.monthIndex}>
                         <span className="deposit-month-option">
                           <span>{month.month} {dayjs().year()}</span>
@@ -3876,89 +4124,34 @@ const VendorPaymentManagement = () => {
                     ))}
                   </Select>
 
-                  {selectedMonthForDeposit && (
-                    <div className="deposit-source-details">
-                      <div>
-                        <Text type="secondary">Payments received</Text>
-                        <Text strong>{fmtMoney(selectedMonthForDeposit.totalPayments)}</Text>
-                      </div>
-                      <div>
-                        <Text type="secondary">Monthly rate</Text>
-                        <Text strong>{fmtMoney(selectedMonthForDeposit.monthlyRate)}</Text>
-                      </div>
-                      <div className="deposit-source-available">
-                        <Text type="secondary">Deposits across stalls</Text>
-                        <Text strong>{fmtMoney(selectedMonthForDeposit.totalDeposit)}</Text>
-                      </div>
-                    </div>
-                  )}
                 </section>
 
-                {selectedMonthForDeposit && (
+                {selectedMonthsForDeposit.length > 0 && (
                   <>
                     <section className="deposit-form-section">
                       <div className="deposit-section-heading">
                         <span className="deposit-step">2</span>
                         <div>
-                          <Text strong>Choose deposit source stalls</Text>
-                          <Text type="secondary">Select specific stalls, or select a whole section to include its stalls.</Text>
+                          <Text strong>Available deposit by month</Text>
+                          <Text type="secondary">The deposit is the vendor's monthly credit, pooled across its stalls.</Text>
                         </div>
                       </div>
                       <div className="deposit-source-selection">
-                        {depositSourceGroups.map(group => {
-                          const groupRentalIds = group.sources.map(source => source.rentalId);
-                          const selectedCount = groupRentalIds.filter(rentalId => (
-                            selectedDepositSourceRentalIds.includes(rentalId)
-                          )).length;
-                          const isGroupSelected = selectedCount === groupRentalIds.length;
-
-                          return (
-                            <div className="deposit-source-group" key={group.sectionName}>
-                              <div className="deposit-source-group-heading">
-                                <Checkbox
-                                  checked={isGroupSelected}
-                                  indeterminate={selectedCount > 0 && !isGroupSelected}
-                                  onChange={(event) => {
-                                    setSelectedDepositSourceRentalIds(previous => (
-                                      event.target.checked
-                                        ? Array.from(new Set([...previous, ...groupRentalIds]))
-                                        : previous.filter(rentalId => !groupRentalIds.includes(rentalId))
-                                    ));
-                                  }}
-                                >
-                                  <Text strong>{group.sectionName}</Text>
-                                </Checkbox>
-                                <Tag color="green">{fmtMoney(group.totalDeposit)}</Tag>
-                              </div>
-                              <div className="deposit-source-stalls">
-                                {group.sources.map(source => (
-                                  <Checkbox
-                                    key={source.rentalId}
-                                    checked={selectedDepositSourceRentalIds.includes(source.rentalId)}
-                                    onChange={(event) => {
-                                      setSelectedDepositSourceRentalIds(previous => (
-                                        event.target.checked
-                                          ? [...previous, source.rentalId]
-                                          : previous.filter(rentalId => rentalId !== source.rentalId)
-                                      ));
-                                    }}
-                                  >
-                                    <span className="deposit-source-stall-label">
-                                      <span>Stall {source.stallNumber || '—'}</span>
-                                      <Text type="secondary">Deposit {fmtMoney(source.deposit)}</Text>
-                                    </span>
-                                  </Checkbox>
-                                ))}
-                              </div>
+                        {selectedMonthsForDeposit.map(month => (
+                          <div className="deposit-source-month-card" key={month.monthIndex}>
+                            <div className="deposit-source-month-name">
+                              <CalendarOutlined />
+                              <Text strong>{month.month} {dayjs().year()}</Text>
                             </div>
-                          );
-                        })}
-                        {depositSourceGroups.length === 0 && (
-                          <Text type="secondary">No active stall-level deposits are available for this month.</Text>
-                        )}
+                            <div className="deposit-source-month-available">
+                              <Text type="secondary">Available deposit</Text>
+                              <Text strong>{fmtMoney(month.totalDeposit)}</Text>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                       <div className="deposit-selected-source-summary">
-                        <Text type="secondary">Selected source deposit</Text>
+                        <Text type="secondary">Selected deposit total</Text>
                         <Text strong>{fmtMoney(selectedDepositSourceAmountCents / 100)}</Text>
                       </div>
                     </section>
@@ -3967,8 +4160,8 @@ const VendorPaymentManagement = () => {
                       <div className="deposit-section-heading">
                         <span className="deposit-step">3</span>
                         <div>
-                          <Text strong>Set payment amount</Text>
-                          <Text type="secondary">The amount cannot exceed the deposit in your selected source stalls.</Text>
+                          <Text strong>Set amount to consume</Text>
+                          <Text type="secondary">The amount cannot exceed the total available deposit for the selected months.</Text>
                         </div>
                       </div>
                       <Radio.Group
@@ -3988,8 +4181,8 @@ const VendorPaymentManagement = () => {
                           aria-label="Custom deposit amount"
                           placeholder="Enter amount"
                           prefix="₱"
-                          min={Math.max(0.01, selectedRentals.length / 100)}
-                          max={selectedMonthForDeposit.totalDeposit}
+                          min={0.01}
+                          max={selectedDepositSourceAmountCents / 100}
                           precision={2}
                           value={customDepositAmount === '' ? null : Number(customDepositAmount)}
                           onChange={(value) => setCustomDepositAmount(value === null ? '' : String(value))}
@@ -3997,8 +4190,7 @@ const VendorPaymentManagement = () => {
                       )}
                       {depositAmountMode === 'custom' && customDepositAmount !== '' && !isDepositAmountValid && (
                         <Text type="danger" className="deposit-field-error">
-                          Enter an amount up to {fmtMoney(selectedDepositSourceAmountCents / 100)}
-                          {selectedRentals.length > 1 ? ` and at least ${fmtMoney(selectedRentals.length / 100)} for the selected stalls.` : '.'}
+                          Enter an amount up to {fmtMoney(selectedDepositSourceAmountCents / 100)}.
                         </Text>
                       )}
                     </section>
@@ -4007,33 +4199,12 @@ const VendorPaymentManagement = () => {
                       <div className="deposit-section-heading">
                         <span className="deposit-step">4</span>
                         <div>
-                          <Text strong>Record payment details</Text>
-                          <Text type="secondary">Enter the receipt details and choose where to apply the deposit.</Text>
+                          <Text strong>Apply deposit to stalls</Text>
+                          <Text type="secondary">Choose stalls with balances. The deposit pays the oldest outstanding months first and skips the payment month.</Text>
                         </div>
                       </div>
-                      <div className="payment-meta-grid deposit-payment-meta">
-                        <div>
-                          <Text strong className="vendor-modal-field-label">OR number <span>*</span></Text>
-                          <Input
-                            placeholder="Enter official receipt number"
-                            value={orNumber}
-                            onChange={(event) => setOrNumber(event.target.value)}
-                            maxLength={50}
-                          />
-                        </div>
-                        <div>
-                          <Text strong className="vendor-modal-field-label">Payment date <span>*</span></Text>
-                          <DatePicker
-                            value={paymentDate}
-                            onChange={setPaymentDate}
-                            format="MMMM D, YYYY"
-                            placeholder="Select payment date"
-                          />
-                        </div>
-                      </div>
-
                       <div className="deposit-stall-heading">
-                        <Text strong>Apply payment to stalls</Text>
+                        <Text strong>Target stalls</Text>
                         <Text type="secondary">{selectedRentals.length} selected</Text>
                       </div>
                       <div className="deposit-stall-list">
@@ -4086,14 +4257,14 @@ const VendorPaymentManagement = () => {
                         <Text strong>{fmtMoney(depositAmountCents / 100)}</Text>
                       </div>
                       <div>
-                        <Text type="secondary">Remaining in source month</Text>
+                        <Text type="secondary">Remaining in selected sources</Text>
                         <Text strong>
                           {fmtMoney(Math.max(0, availableDepositCents - depositAmountCents) / 100)}
                         </Text>
                       </div>
                     </div>
                     <Alert
-                      message="This action records a payment and reduces the selected month's available deposit."
+                      message="Deposit is allocated to the oldest outstanding rent months before the payment month. Any amount beyond those balances remains as deposit."
                       type="info"
                       showIcon
                     />
@@ -4102,6 +4273,288 @@ const VendorPaymentManagement = () => {
               </>
             )}
           </div>
+        )}
+      </Modal>
+
+      <Modal
+        title="Deposit Consumption Report"
+        open={depositReportVisible}
+        onCancel={() => setDepositReportVisible(false)}
+        footer={[
+          <Button key="close" onClick={() => setDepositReportVisible(false)}>
+            Close
+          </Button>,
+        ]}
+        width={1100}
+        centered
+        className="vendor-modal"
+      >
+        <Table
+          rowKey="id"
+          loading={depositReportLoading}
+          dataSource={depositReportRows}
+          pagination={{
+            ...depositReportPagination,
+            showSizeChanger: false,
+            showTotal: total => `Total ${total} consumptions`,
+            onChange: (page, pageSize) => loadDepositConsumptionReport(page, pageSize),
+          }}
+          locale={{ emptyText: 'No deposit consumptions have been recorded.' }}
+          columns={[
+            {
+              title: 'Processed / payment date',
+              dataIndex: 'created_at',
+              key: 'created_at',
+              width: 150,
+              render: (value, record) => (
+                <div className="deposit-report-date">
+                  <Text strong>{value ? dayjs(value).format('MMM D, YYYY h:mm A') : '—'}</Text>
+                  {record.new_values?.payment_date && (
+                    <Text type="secondary">
+                      Payment date: {dayjs(record.new_values.payment_date).format('MMM D, YYYY')}
+                    </Text>
+                  )}
+                </div>
+              ),
+            },
+            {
+              title: 'Vendor',
+              key: 'vendor',
+              width: 140,
+              render: (_, record) => record.new_values?.vendor_name || '—',
+            },
+            {
+              title: 'Source deposits',
+              key: 'sources',
+              width: 200,
+              render: (_, record) => {
+                const sourceMonths = Array.isArray(record.new_values?.source_months)
+                  ? record.new_values.source_months
+                  : [];
+                const monthLabels = sourceMonths
+                  .map(source => `${source.month} ${source.year}`)
+                  .join(' · ');
+
+                return (
+                  <div className="deposit-report-summary-cell">
+                    <Text strong>
+                      {sourceMonths.length} source {sourceMonths.length === 1 ? 'month' : 'months'}
+                    </Text>
+                    <Text
+                      type="secondary"
+                      ellipsis={{ tooltip: monthLabels || 'No source deposit information' }}
+                    >
+                      {monthLabels || 'No source deposit information'}
+                    </Text>
+                  </div>
+                );
+              },
+            },
+            {
+              title: 'Applied to',
+              key: 'applied_months',
+              width: 220,
+              render: (_, record) => {
+                const appliedGroups = getDepositConsumptionAppliedGroups(record);
+                const monthLabels = appliedGroups
+                  .map(group => `${group.month} ${group.year}`)
+                  .join(' · ');
+
+                return (
+                  <div className="deposit-report-summary-cell">
+                    <Text strong>
+                      {appliedGroups.length} applied {appliedGroups.length === 1 ? 'month' : 'months'}
+                    </Text>
+                    <Text
+                      type="secondary"
+                      ellipsis={{ tooltip: monthLabels || 'Month allocation details unavailable' }}
+                    >
+                      {monthLabels || 'Month allocation details unavailable'}
+                    </Text>
+                  </div>
+                );
+              },
+            },
+            {
+              title: 'Total consumed',
+              key: 'total_amount',
+              width: 120,
+              render: (_, record) => (
+                <Tag color="cyan" className="deposit-report-total">
+                  {fmtMoney(record.new_values?.total_amount || 0)}
+                </Tag>
+              ),
+            },
+            {
+              title: 'Details',
+              key: 'details',
+              width: 140,
+              render: (_, record) => (
+                <Button
+                  type="primary"
+                  ghost
+                  size="small"
+                  icon={<EyeOutlined />}
+                  onClick={() => setSelectedDepositConsumption(record)}
+                >
+                  View details
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </Modal>
+
+      <Modal
+        title="Deposit Consumption Details"
+        open={Boolean(selectedDepositConsumption)}
+        onCancel={() => setSelectedDepositConsumption(null)}
+        footer={[
+          <Button key="close-details" onClick={() => setSelectedDepositConsumption(null)}>
+            Close
+          </Button>,
+        ]}
+        width={960}
+        centered
+        className="vendor-modal deposit-consumption-detail-modal"
+      >
+        {selectedDepositConsumption && (
+          <>
+            <div className="deposit-consumption-detail-header">
+              <div>
+                <Text type="secondary">Vendor</Text>
+                <Title level={4}>{selectedDepositValues.vendor_name || 'Unknown vendor'}</Title>
+              </div>
+              <div className="deposit-consumption-detail-total">
+                <Text type="secondary">Total consumed</Text>
+                <Text strong>{fmtMoney(selectedDepositValues.total_amount || 0)}</Text>
+              </div>
+            </div>
+
+            <div className="deposit-consumption-detail-meta">
+              <div>
+                <Text type="secondary">Payment date</Text>
+                <Text strong>
+                  {selectedDepositValues.payment_date
+                    ? dayjs(selectedDepositValues.payment_date).format('MMM D, YYYY')
+                    : '—'}
+                </Text>
+              </div>
+              <div>
+                <Text type="secondary">Processed at</Text>
+                <Text strong>
+                  {selectedDepositConsumption.created_at
+                    ? dayjs(selectedDepositConsumption.created_at).format('MMM D, YYYY h:mm A')
+                    : '—'}
+                </Text>
+              </div>
+              <div>
+                <Text type="secondary">Source months</Text>
+                <Text strong>{selectedDepositSourceMonths.length}</Text>
+              </div>
+            </div>
+
+            <Row gutter={[16, 16]}>
+              <Col xs={24} lg={12}>
+                <Card
+                  size="small"
+                  title="Source deposits"
+                  className="deposit-consumption-detail-card"
+                >
+                  {selectedDepositSourceMonths.length > 0 ? (
+                    <div className="deposit-consumption-detail-list">
+                      {selectedDepositSourceMonths.map((source, index) => (
+                        <div
+                          className="deposit-report-period"
+                          key={`${source.year}-${source.month}-${index}`}
+                        >
+                          <div className="deposit-report-period-heading">
+                            <Text strong>{source.month} {source.year}</Text>
+                            <Tag color="green">{fmtMoney(source.amount || 0)}</Tag>
+                          </div>
+                          <div className="deposit-report-line-list">
+                            {(source.sources || []).map((item, sourceIndex) => (
+                              <div
+                                className="deposit-report-line"
+                                key={`${item.rental_id}-${sourceIndex}`}
+                              >
+                                <Text type="secondary">
+                                  {item.section_name || 'Section'} · Stall {item.stall_number || '—'}
+                                </Text>
+                                <Text>{fmtMoney(item.amount || 0)}</Text>
+                              </div>
+                            ))}
+                            {!(source.sources || []).length && (
+                              <Text type="secondary">Stall-level source details unavailable</Text>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <Text type="secondary">No source deposit details were recorded.</Text>
+                  )}
+                </Card>
+              </Col>
+
+              <Col xs={24} lg={12}>
+                <Card
+                  size="small"
+                  title="Applied to outstanding balances"
+                  className="deposit-consumption-detail-card"
+                >
+                  {selectedDepositAppliedGroups.length > 0 ? (
+                    <div className="deposit-consumption-detail-list">
+                      {selectedDepositAppliedGroups.map(group => (
+                        <div
+                          className="deposit-report-period"
+                          key={`${group.year}-${group.month}`}
+                        >
+                          <div className="deposit-report-period-heading">
+                            <Text strong>{group.month} {group.year}</Text>
+                            <Tag color="blue">{fmtMoney(group.amount)}</Tag>
+                          </div>
+                          <div className="deposit-report-line-list">
+                            {group.items.map((item, index) => (
+                              <div
+                                className="deposit-report-line"
+                                key={`${item.rental_id}-${index}`}
+                              >
+                                <Text type="secondary">
+                                  {item.section_name || 'Section'} · Stall {item.stall_number || '—'}
+                                </Text>
+                                <Text>{fmtMoney(item.amount || 0)}</Text>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : selectedDepositAppliedTo.length > 0 ? (
+                    <div className="deposit-consumption-detail-list">
+                      <Text type="secondary">
+                        Month-by-month allocation details are unavailable for this record.
+                      </Text>
+                      {selectedDepositAppliedTo.map((item, index) => (
+                        <div className="deposit-report-period" key={`${item.rental_id}-${index}`}>
+                          <div className="deposit-report-line-list">
+                            <div className="deposit-report-line">
+                              <Text type="secondary">
+                                {item.section_name || 'Section'} · Stall {item.stall_number || '—'}
+                              </Text>
+                              <Text>{fmtMoney(item.amount || 0)}</Text>
+                            </div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <Text type="secondary">No applied balance details were recorded.</Text>
+                  )}
+                </Card>
+              </Col>
+            </Row>
+          </>
         )}
       </Modal>
 
